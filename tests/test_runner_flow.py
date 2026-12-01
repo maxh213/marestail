@@ -852,9 +852,63 @@ def test_judge_loop_passes_after_a_rework_that_changed_nothing(git_repo: Path, m
 def test_stall_reason_keeps_the_older_rules_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, findings: str, expected: str) -> None:
     trees = patch(monkeypatch, runner, "same_tree", True)
     judge = Judge("hardener", "full", bounce_to="coder", bounces=1)
-    previous, current = runner.Bounced("1. a", "t1", "coder"), runner.Bounced(findings, "t1", "coder")
+    previous, current = runner.Bounced("1. a", "t1", "coder", "s"), runner.Bounced(findings, "t1", "coder", "s")
     assert runner.stall_reason(Config(root=tmp_path, raw={}), judge, previous, current, 1).startswith(expected)
     assert trees.calls == []
+
+
+def hidden_spec_rework(root: Path, spec: str, texts: list[str]) -> Callable[..., bool]:
+    def rework(*_args: Any) -> bool:
+        (root / spec).write_text(texts.pop(0))
+        commit_file(root, ".marestail/handoffs/task/02-specifier.md", f"handoff {time.monotonic_ns()}\n")
+        return True
+
+    return rework
+
+
+def hide_specs_from_git(root: Path, spec: str) -> None:
+    commit_file(root, "src/a.py", "x = 1\n")
+    (root / ".git" / "info" / "exclude").write_text("features/\nqa/\n")
+    (root / spec).parent.mkdir()
+    (root / spec).write_text("first\n")
+
+
+@pytest.mark.parametrize("spec", ["features/task.feature", "qa/task.md"])
+def test_judge_loop_goes_on_when_the_rework_rewrote_a_spec_file_git_does_not_see(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch, spec: str
+) -> None:
+    hide_specs_from_git(git_repo, spec)
+    judged = patch(monkeypatch, runner, "run_judge", ("BOUNCE", None, "1. a"), ("BOUNCE", None, "1. b"), ("PASS", None, "ok"))
+    monkeypatch.setattr(runner, "run_worker", hidden_spec_rework(git_repo, spec, ["second\n", "third\n"]))
+    state = make_state(git_repo)
+    before = runner.head(state.config)
+    assert runner.run_judge_loop(state, Judge("critic", "full", bounce_to="specifier")) is True
+    assert len(judged.calls) == 3
+    assert state.stop_reason is None
+    assert runner.same_tree(state.config, before, runner.head(state.config)) is True
+
+
+@pytest.mark.parametrize("spec", ["features/task.feature", "qa/task.md"])
+def test_judge_loop_stops_when_the_rework_left_a_spec_file_git_does_not_see_as_it_was(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch, spec: str
+) -> None:
+    hide_specs_from_git(git_repo, spec)
+    judged = patch(monkeypatch, runner, "run_judge", ("BOUNCE", None, "1. a"), ("BOUNCE", None, "1. b"), ("PASS", None, "ok"))
+    monkeypatch.setattr(runner, "run_worker", hidden_spec_rework(git_repo, spec, ["first\n"]))
+    state = make_state(git_repo)
+    assert runner.run_judge_loop(state, Judge("critic", "full", bounce_to="specifier")) is False
+    assert len(judged.calls) == 2
+    assert state.stop_reason == "critic bounced the same tree twice; specifier changed nothing in between, stopping for a human"
+
+
+def test_unchanged_reason_needs_the_same_tree_and_the_same_spec_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    trees = patch(monkeypatch, runner, "same_tree", True)
+    config, judge = Config(root=tmp_path, raw={}), Judge("critic", "full", bounce_to="specifier")
+    previous = runner.Bounced("1. a", "t1", "specifier", "old")
+    assert runner.unchanged_reason(config, judge, previous, runner.Bounced("1. b", "t1", "specifier", "new")) == ""
+    reason = "critic bounced the same tree twice; specifier changed nothing in between, stopping for a human"
+    assert runner.unchanged_reason(config, judge, previous, runner.Bounced("1. b", "t2", "specifier", "old")) == reason
+    assert trees.calls == [(config, "t1", "t1"), (config, "t1", "t2")]
 
 
 def test_same_tree_ignores_marestail_and_compares_everything_else(git_repo: Path) -> None:

@@ -718,9 +718,10 @@ class Bounced(NamedTuple):
     report: str
     tree: str
     worker: str
+    specs: str
 
 
-NO_BOUNCE = Bounced(EMPTY, EMPTY, EMPTY)
+NO_BOUNCE = Bounced(EMPTY, EMPTY, EMPTY, EMPTY)
 
 
 def run_judge_loop(state: Run, judge: Judge) -> bool:
@@ -737,7 +738,7 @@ def judge_round(state: Run, judge: Judge, previous: Bounced, bounce: int) -> tup
     verdict, target, report = run_judge(state, judge)
     if verdict == PASS:
         return True, previous
-    current = Bounced(report, head(state.config), rework_role(judge, target))
+    current = Bounced(report, head(state.config), rework_role(judge, target), prompts.spec_contents(state.config, state.task_name))
     stop = stall_reason(state.config, judge, previous, current, bounce)
     if stop:
         print(stop)
@@ -749,7 +750,7 @@ def judge_round(state: Run, judge: Judge, previous: Bounced, bounce: int) -> tup
 
 
 def stall_reason(config: Config, judge: Judge, previous: Bounced, current: Bounced, bounce: int) -> str:
-    return repeat_reason(judge, previous.report, current.report, bounce) or unchanged_reason(config, judge, previous, current.tree)
+    return repeat_reason(judge, previous.report, current.report, bounce) or unchanged_reason(config, judge, previous, current)
 
 
 def repeat_reason(judge: Judge, previous: str, report: str, bounce: int) -> str:
@@ -760,8 +761,8 @@ def repeat_reason(judge: Judge, previous: str, report: str, bounce: int) -> str:
     return ""
 
 
-def unchanged_reason(config: Config, judge: Judge, previous: Bounced, tree: str) -> str:
-    if not same_tree(config, previous.tree, tree):
+def unchanged_reason(config: Config, judge: Judge, previous: Bounced, current: Bounced) -> str:
+    if not same_tree(config, previous.tree, current.tree) or previous.specs != current.specs:
         return EMPTY
     return f"{judge.name} bounced the same tree twice; {previous.worker} changed nothing in between, stopping for a human"
 

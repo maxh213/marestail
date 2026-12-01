@@ -1026,6 +1026,40 @@ def _check_bounce_cap(tmp_path: Path) -> None:
     assert reason in got["out"]
 
 
+def test_specifier_rewriting_a_feature_file_hidden_from_git_keeps_the_run_going(tmp_path: Path) -> None:
+    root = make_repo(tmp_path / "hidden")
+    first = git_run(root, "rev-parse", "HEAD")
+    (root / ".git" / "info" / "exclude").write_text("features/\n")
+    (root / "features").mkdir()
+    seen = {"n": 0}
+
+    def plan(state: Run, label: str, prompt: str, rebuild: Any = None) -> None:
+        if "critic" in label:
+            seen["n"] += 1
+            write_report(state, label, f"VERDICT: BOUNCE\n1. finding worded {seen['n']}\n")
+        else:
+            (root / "features" / "t.feature").write_text(f"Feature: {label}\n")
+            write_report(state, label, HANDOFF_BODY)
+
+    got = drive(root, plan, start="critic", stop="critic", rounds=2)
+    assert sequence(got["rows"]) == [
+        ("run-start", None, None),
+        ("step-start", "01-critic", None),
+        ("step-end", "01-critic", "bounce"),
+        ("step-start", "02-specifier", None),
+        ("step-end", "02-specifier", "done"),
+        ("step-start", "03-critic", None),
+        ("step-end", "03-critic", "bounce"),
+        ("step-start", "04-specifier", None),
+        ("step-end", "04-specifier", "done"),
+        ("run-end", None, "stopped"),
+    ]
+    assert got["rows"][-1]["reason"] == "critic ran 2 rounds without a pass"
+    assert "bounced the same tree twice" not in got["out"]
+    assert git_run(root, "status", "--porcelain") == ""
+    assert git_run(root, "diff", "--name-only", first, "HEAD") == ""
+
+
 def test_judge_bouncing_a_tree_the_worker_left_alone_stops(tmp_path: Path) -> None:
     root = make_repo(tmp_path / "unchanged")
     seen = {"n": 0}

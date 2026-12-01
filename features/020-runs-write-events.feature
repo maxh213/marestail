@@ -390,6 +390,13 @@ Feature: Runs write one event line at every step boundary
     And stdout contains that reason and "pipeline stopped at critic"
     And in `tools/dryrun-plan.txt` the specifier's rework after the hardener's `judge BOUNCE specifier` is `specify revise`, for which `tools/stub-claude` adds a second step to `qa/t.md`, so the dry run still changes the tree between the hardener's bounces and finishes its plan
 
+  Scenario: a specifier rewriting a feature file that git does not see keeps the run going
+    Given `--from critic --to critic`, `runner.MAX_JUDGE_ROUNDS` set to 2 for the test only, `features/` in `.git/info/exclude` as a hyper install leaves it, and a critic that bounces with findings worded differently each time
+    When each bounce reworks a specifier that rewrites `features/t.feature` and writes a handoff, so no commit changes a tracked file
+    Then the events are 01-critic bounce, 02-specifier done, 03-critic bounce, 04-specifier done, run-end stopped
+    And the reason is "critic ran 2 rounds without a pass", and stdout does not contain "bounced the same tree twice"
+    And `git status --porcelain` prints nothing and `git diff --name-only` from the first commit to HEAD names no file
+
   Scenario: a judge with no verdict writes no extra event for the made-up bounce
     Given `--from critic --to critic` and `--retries 1`
     When the first critic invoke writes nothing, the specifier writes a handoff, and the next critic writes "VERDICT: PASS\n"
