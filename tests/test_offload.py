@@ -185,8 +185,17 @@ FAKE_MARESTAIL = """case "$1 $2" in
 esac"""
 
 
+BARE_PATH = "the shims need bash and coreutils on PATH"
+
+
+def bare_path() -> bool:
+    return shutil.which("bash") is None or shutil.which("readlink") is None
+
+
 @pytest.fixture
 def shimmed(tmp_path: Path) -> Path:
+    if bare_path():
+        pytest.skip(BARE_PATH)
     home = tmp_path / "install"
     shutil.copytree(remote.SHIMS, home / "marestail" / "shims")
     shutil.copy(ROOT / "marestail" / "offload.bash", home / "marestail" / "offload.bash")
@@ -400,6 +409,7 @@ def machine(tmp_path: Path, remote_toml: str | None) -> dict[str, str]:
     return {**clean, "HOME": str(home), "PATH": f"{remote.SHIMS}:{tools}:{os.environ['PATH']}"}
 
 
+@pytest.mark.skipif(bare_path(), reason=BARE_PATH)
 @pytest.mark.parametrize(("remote_toml", "policy"), [(None, "allowed"), (BOX, "allowed"), (NEVER, "never")])
 def test_marestail_remote_policy_reads_the_machine_config(tmp_path: Path, remote_toml: str | None, policy: str) -> None:
     completed = subprocess.run(
@@ -412,12 +422,14 @@ def test_marestail_remote_policy_reads_the_machine_config(tmp_path: Path, remote
     assert (completed.returncode, completed.stdout, completed.stderr) == (0, f"{policy}\n", "")
 
 
+@pytest.mark.skipif(bare_path(), reason=BARE_PATH)
 def test_the_real_shim_runs_a_switched_off_test_run_here_where_allowed(tmp_path: Path) -> None:
     env = {**machine(tmp_path, BOX), remote.ENV: "0"}
     completed = subprocess.run(["pnpm", "test"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
     assert (completed.returncode, completed.stdout, completed.stderr) == (0, "real pnpm test\n", "")
 
 
+@pytest.mark.skipif(bare_path(), reason=BARE_PATH)
 def test_the_real_shim_sends_a_switched_off_test_run_to_the_box_under_never(tmp_path: Path) -> None:
     env = {**machine(tmp_path, NEVER + "max_wait_hours = 0\n"), remote.ENV: "off"}
     completed = subprocess.run(["pnpm", "test"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
