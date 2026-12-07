@@ -579,6 +579,22 @@ def test_settings_load_the_config_when_remote_is_on(tmp_path: Path, monkeypatch:
     assert remote._settings(make_context(tmp_path)) == box_settings(key=home / ".ssh" / "google_compute_engine")
 
 
+@pytest.mark.parametrize("kind", ["external", "internal", "iap"])
+def test_settings_read_how_to_reach_the_box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    configure(TOML + f'address = "{kind}"\n')
+    monkeypatch.setenv(remote.ENV, "1")
+    found = remote._settings(make_context(tmp_path))
+    assert found is not None
+    assert found.address == kind
+
+
+def test_settings_refuse_an_unknown_address(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    configure(TOML + 'address = "public"\n')
+    monkeypatch.setenv(remote.ENV, "1")
+    with pytest.raises(ValueError, match="address must be one of external, internal, iap, not 'public'"):
+        remote._settings(make_context(tmp_path))
+
+
 def test_a_repo_can_switch_remote_off(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     configure()
     monkeypatch.delenv(remote.ENV)
@@ -938,6 +954,26 @@ def test_describe_reads_status_and_address(monkeypatch: pytest.MonkeyPatch, repl
     assert calls == [[INSTANCE, *DESCRIBE]]
 
 
+RUNNING_BOX = {"status": "RUNNING", "networkInterfaces": [{"networkIP": "10.0.0.7", "accessConfigs": [{"natIP": IP}]}]}
+
+
+@pytest.mark.parametrize(
+    ("address", "data", "expected"),
+    [
+        ("internal", RUNNING_BOX, ("RUNNING", "10.0.0.7")),
+        ("internal", {"status": "RUNNING", "networkInterfaces": [{}]}, ("RUNNING", "")),
+        ("iap", RUNNING_BOX, ("RUNNING", INSTANCE)),
+        ("iap", {"status": "STOPPED"}, ("STOPPED", "")),
+        ("external", RUNNING_BOX, ("RUNNING", IP)),
+    ],
+)
+def test_describe_gives_the_address_the_settings_ask_for(
+    monkeypatch: pytest.MonkeyPatch, address: str, data: dict[str, Any], expected: tuple[str, str]
+) -> None:
+    monkeypatch.setattr(remote, "gcloud", lambda found, args: (0, json.dumps(data)))
+    assert remote.describe(box_settings(address=address)) == expected
+
+
 def options(home: Path) -> list[str]:
     return [
         "-i",
@@ -959,6 +995,16 @@ def options(home: Path) -> list[str]:
 
 def test_ssh_options_pin_the_host_key_and_batch_mode(home: Path) -> None:
     assert remote._ssh_options(box_settings()) == options(home)
+
+
+def test_ssh_options_tunnel_through_iap_when_asked(home: Path) -> None:
+    tunnel = f"gcloud compute start-iap-tunnel {INSTANCE} 22 --listen-on-stdin --project=proj --zone=europe-west1-b --verbosity=error"
+    assert remote._ssh_options(box_settings(address="iap")) == [*options(home), "-o", f"ProxyCommand={tunnel}"]
+
+
+@pytest.mark.parametrize("address", ["external", "internal"])
+def test_ssh_options_connect_directly_otherwise(home: Path, address: str) -> None:
+    assert remote._ssh_options(box_settings(address=address)) == options(home)
 
 
 def test_ssh_runs_the_command_on_the_box(home: Path, fake_subprocess: Any) -> None:

@@ -35,6 +35,10 @@ LOCAL = "local"
 ALLOWED = "allowed"
 NEVER = "never"
 HOST = "host"
+EXTERNAL = "external"
+INTERNAL = "internal"
+IAP = "iap"
+ADDRESSES = (EXTERNAL, INTERNAL, IAP)
 OFFLOAD = "offload"
 SONAR = "sonar"
 DEFAULT_PLACE = "default"
@@ -121,6 +125,7 @@ class Settings:
     run_in: dict[str, str] = field(default_factory=dict)
     max_wait: float = MAX_WAIT_HOURS * 3600
     sonar_host_url: str = ""
+    address: str = EXTERNAL
 
     def place(self, gate: str) -> str:
         fallback = HOST if gate == OFFLOAD else self.run_in.get(DEFAULT_PLACE, self.container)
@@ -279,7 +284,15 @@ def _parsed(raw: dict[str, Any]) -> Settings:
         run_in=_places(raw.get("run_in", {})),
         max_wait=float(raw.get("max_wait_hours", MAX_WAIT_HOURS)) * 3600,
         sonar_host_url=str(raw.get("sonar_host_url", "")),
+        address=_address_kind(raw.get("address", EXTERNAL)),
     )
+
+
+def _address_kind(value: object) -> str:
+    kind = str(value)
+    if kind not in ADDRESSES:
+        raise ValueError(f"[remote] address must be one of {', '.join(ADDRESSES)}, not {kind!r}")
+    return kind
 
 
 def _places(value: str | dict[str, Any]) -> dict[str, str]:
@@ -508,8 +521,21 @@ def describe(found: Settings) -> tuple[str, str]:
     if code != 0:
         return "", ""
     data = json.loads(output)
-    configs = data.get("networkInterfaces", [{}])[0].get("accessConfigs") or [{}]
-    return data.get("status", ""), configs[0].get("natIP", "")
+    status = data.get("status", "")
+    return status, _address(found, status, data.get("networkInterfaces", [{}])[0])
+
+
+def _address(found: Settings, status: str, interface: dict[str, Any]) -> str:
+    if found.address == IAP:
+        return found.instance if status == "RUNNING" else ""
+    return _interface_ip(found, interface)
+
+
+def _interface_ip(found: Settings, interface: dict[str, Any]) -> str:
+    if found.address == INTERNAL:
+        return str(interface.get("networkIP", ""))
+    configs = interface.get("accessConfigs") or [{}]
+    return str(configs[0].get("natIP", ""))
 
 
 def gcloud(found: Settings, args: list[str]) -> tuple[int, str]:
@@ -538,7 +564,15 @@ def _ssh_options(found: Settings) -> list[str]:
         "ConnectTimeout=15",
         "-o",
         "BatchMode=yes",
+        *_tunnel(found),
     ]
+
+
+def _tunnel(found: Settings) -> list[str]:
+    if found.address != IAP:
+        return []
+    command = f"gcloud compute start-iap-tunnel {found.instance} 22 --listen-on-stdin --project={found.project} --zone={found.zone} --verbosity=error"
+    return ["-o", f"ProxyCommand={command}"]
 
 
 def ssh(found: Settings, ip: str, remote: str, timeout: int | None = None, tty: bool = False) -> tuple[int, str]:
