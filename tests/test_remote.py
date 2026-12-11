@@ -44,7 +44,7 @@ STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00$")
 JOB_KEYS = ["ts", "event", "instance", "gate", "repo", "result", "seconds", "usd_per_hour", "usd"]
 FIXED_NOW = datetime(2026, 10, 10, 12, 34, 59, 500000, tzinfo=UTC)
 ALL_EXCLUDES = [
-    "--exclude=/.git/",
+    "--filter=H /.git",
     "--exclude=.stryker-tmp/",
     "--exclude=.elixir_ls/",
     "--exclude=node_modules/",

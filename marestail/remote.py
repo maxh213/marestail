@@ -54,8 +54,8 @@ MAX_WAIT_HOURS = 6.0
 BACKOFF = (30, 60, 120, 240, 300)
 LOCKFILES = ("package-lock.json", "pnpm-lock.yaml")
 NVM = 'export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" >/dev/null 2>&1'
+HIDDEN = ("--filter=H /.git",)
 EXCLUDES = (
-    "/.git/",
     ".stryker-tmp/",
     ".elixir_ls/",
     "node_modules/",
@@ -607,7 +607,7 @@ def _push(found: Settings, ip: str, root: Path, gate: str) -> str:
 
 
 def _excludes(keep: set[str]) -> list[str]:
-    return [*(f"--exclude={pattern}" for pattern in EXCLUDES if pattern not in keep), *TOOLING_SYNC]
+    return [*HIDDEN, *(f"--exclude={pattern}" for pattern in EXCLUDES if pattern not in keep), *TOOLING_SYNC]
 
 
 def _copy_toolchains(found: Settings, ip: str, found_toolchains: list[Path]) -> None:
