@@ -54,7 +54,10 @@ MAX_WAIT_HOURS = 6.0
 BACKOFF = (30, 60, 120, 240, 300)
 LOCKFILES = ("package-lock.json", "pnpm-lock.yaml")
 NVM = 'export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" >/dev/null 2>&1'
-HIDDEN = ("--filter=H /.git",)
+GIT_LOCKS = ("--filter=H *.lock",)
+GIT = ("--filter=H /.git/**.lock", "--include=/.git/***")
+COMMON_GIT_DIR = ("git", "rev-parse", "--path-format=absolute", "--git-common-dir")
+VANISHED = 24
 EXCLUDES = (
     ".stryker-tmp/",
     ".elixir_ls/",
@@ -593,7 +596,7 @@ def ssh(found: Settings, ip: str, remote: str, timeout: int | None = None, tty: 
 def rsync(found: Settings, args: list[str]) -> tuple[int, str]:
     transport = shlex.join(["ssh", *_ssh_options(found)])
     completed = subprocess.run(["rsync", "-a", "--delete", "-e", transport, *args], capture_output=True, text=True, check=False)
-    return completed.returncode, completed.stderr
+    return (0 if completed.returncode == VANISHED else completed.returncode), completed.stderr
 
 
 def _push(found: Settings, ip: str, root: Path, gate: str) -> str:
@@ -603,11 +606,19 @@ def _push(found: Settings, ip: str, root: Path, gate: str) -> str:
     if code != 0:
         return _last_line(error, f"rsync exit {code}")
     _copy_toolchains(found, ip, _toolchains(root if keep else None))
-    return ""
+    return _send(found, ip, _common_git_dir(root), GIT_LOCKS)
 
 
 def _excludes(keep: set[str]) -> list[str]:
-    return [*HIDDEN, *(f"--exclude={pattern}" for pattern in EXCLUDES if pattern not in keep), *TOOLING_SYNC]
+    return [*GIT, *(f"--exclude={pattern}" for pattern in EXCLUDES if pattern not in keep), *TOOLING_SYNC]
+
+
+def _common_git_dir(root: Path) -> tuple[Path, ...]:
+    if not (root / ".git").is_file():
+        return ()
+    code, output = run(list(COMMON_GIT_DIR), cwd=root, timeout=30)
+    folder = Path(output.strip())
+    return (folder,) if code == 0 and not folder.is_relative_to(root) else ()
 
 
 def _copy_toolchains(found: Settings, ip: str, found_toolchains: list[Path]) -> None:
@@ -644,14 +655,14 @@ def _fetch(found: Settings, ip: str, root: Path, path: str) -> None:
     rsync(found, [f"{found.user}@{ip}:{target}{trailing}", f"{target}{trailing}"])
 
 
-def _send(found: Settings, ip: str, paths: tuple[Path, ...]) -> str:
-    return next(filter(None, (_sent(found, ip, path) for path in paths if path.exists())), "")
+def _send(found: Settings, ip: str, paths: tuple[Path, ...], filters: tuple[str, ...] = ()) -> str:
+    return next(filter(None, (_sent(found, ip, path, filters) for path in paths if path.exists())), "")
 
 
-def _sent(found: Settings, ip: str, path: Path) -> str:
+def _sent(found: Settings, ip: str, path: Path, filters: tuple[str, ...]) -> str:
     trailing = "/" if path.is_dir() else ""
     ssh(found, ip, f"mkdir -p {shlex.quote(str(path.parent))}", timeout=30)
-    code, error = rsync(found, [f"{path}{trailing}", f"{found.user}@{ip}:{path}{trailing}"])
+    code, error = rsync(found, [*filters, f"{path}{trailing}", f"{found.user}@{ip}:{path}{trailing}"])
     return _last_line(error, f"rsync exit {code}") if code else ""
 
 

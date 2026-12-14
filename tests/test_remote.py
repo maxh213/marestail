@@ -17,7 +17,7 @@ import pytest
 
 from marestail import remote
 from marestail.gates import py_mutation
-from tests.conftest import FakeRun, Reply, make_context
+from tests.conftest import FakeRun, Reply, commit_all, git, make_context
 
 TOML = """[remote]
 enabled = true
@@ -44,7 +44,8 @@ STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00$")
 JOB_KEYS = ["ts", "event", "instance", "gate", "repo", "result", "seconds", "usd_per_hour", "usd"]
 FIXED_NOW = datetime(2026, 10, 10, 12, 34, 59, 500000, tzinfo=UTC)
 ALL_EXCLUDES = [
-    "--filter=H /.git",
+    "--filter=H /.git/**.lock",
+    "--include=/.git/***",
     "--exclude=.stryker-tmp/",
     "--exclude=.elixir_ls/",
     "--exclude=node_modules/",
@@ -1039,6 +1040,11 @@ def test_rsync_tunnels_over_ssh_and_returns_stderr(home: Path, fake_subprocess: 
     ]
 
 
+def test_rsync_counts_files_that_vanished_mid_copy_as_copied(home: Path, fake_subprocess: Any) -> None:
+    fake_subprocess(Completed(returncode=24, stdout="", stderr="file has vanished"))
+    assert remote.rsync(box_settings(), ["a/", "b/"]) == (0, "file has vanished")
+
+
 class Recorder:
     def __init__(self, sync: Reply = (0, "")) -> None:
         self.sync = sync
@@ -1100,6 +1106,32 @@ def test_push_without_a_gate_excludes_the_venv(tmp_path: Path, recorder: Recorde
     monkeypatch.setenv("PATH", "")
     assert remote._push(box_settings(), IP, tmp_path, "") == ""
     assert recorder.rsync_calls == [[*ALL_EXCLUDES, f"{tmp_path}/", f"max@{IP}:{tmp_path}/"]]
+
+
+def test_push_from_a_worktree_sends_its_clone_s_git_folder_too(git_repo: Path, home: Path, recorder: Recorder) -> None:
+    commit_all(git_repo)
+    tree = git_repo.parent / "tree"
+    git(git_repo, "worktree", "add", "-q", str(tree))
+    store = git_repo / ".git"
+    assert remote._push(box_settings(), IP, tree, "ts.tests") == ""
+    assert recorder.ssh_calls == [(IP, f"mkdir -p {tree}", 30, False), (IP, f"mkdir -p {git_repo}", 30, False)]
+    assert recorder.rsync_calls == [
+        [*ALL_EXCLUDES, f"{tree}/", f"max@{IP}:{tree}/"],
+        ["--filter=H *.lock", f"{store}/", f"max@{IP}:{store}/"],
+    ]
+
+
+def test_push_sends_no_other_git_folder_for_a_git_file_git_refuses(tmp_path: Path, home: Path, recorder: Recorder) -> None:
+    (tmp_path / ".git").write_text("gitdir: /nowhere\n")
+    assert remote._push(box_settings(), IP, tmp_path, "ts.tests") == ""
+    assert recorder.rsync_calls == [[*ALL_EXCLUDES, f"{tmp_path}/", f"max@{IP}:{tmp_path}/"]]
+
+
+def test_push_leaves_a_git_folder_inside_the_tree_to_the_tree_s_copy(tmp_path: Path, home: Path, recorder: Recorder) -> None:
+    tree = tmp_path / "tree"
+    git(tmp_path, "init", "-q", "--separate-git-dir", str(tree / "store"), str(tree))
+    assert remote._push(box_settings(), IP, tree, "ts.tests") == ""
+    assert recorder.rsync_calls == [[*ALL_EXCLUDES, f"{tree}/", f"max@{IP}:{tree}/"]]
 
 
 @pytest.mark.parametrize(("sync", "problem"), [((1, "a\nb\n"), "b"), ((7, ""), "rsync exit 7")])
