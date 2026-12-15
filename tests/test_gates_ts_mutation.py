@@ -200,6 +200,19 @@ def test_changed_sources_drop_tests_specs_and_benchmarks(tmp_path: Path) -> None
     assert _stryker.changed_sources(make_context(tmp_path, TS), files) == ["src/a.ts", "perf/x.ts"]
 
 
+def test_changed_sources_drop_files_in_test_folders(tmp_path: Path) -> None:
+    files = [
+        "web/test/e2e/support/picker.ts",
+        "web/tests/b.ts",
+        "web/spec/c.ts",
+        "web/src/__tests__/d.ts",
+        "web/src/testing.ts",
+        "web/src/contest/e.ts",
+    ]
+
+    assert _stryker.changed_sources(make_context(tmp_path, TS), files) == ["src/testing.ts", "src/contest/e.ts"]
+
+
 def test_surviving_skips_out_of_scope_files(tmp_path: Path) -> None:
     report = {
         "files": {

@@ -8,6 +8,7 @@ from typing import Any
 
 from marestail import remote
 from marestail.context import Context, is_benchmark
+from marestail.freeze import is_test
 from marestail.javascript import rel as relative
 from marestail.javascript import tool
 from marestail.report import Result, elapsed
@@ -141,7 +142,7 @@ def changed_sources(ctx: Context, files: list[str]) -> list[str]:
 
 
 def mutable(file: str) -> bool:
-    return ".test." not in file and ".spec." not in file and not is_benchmark(file)
+    return not is_test(file) and not is_benchmark(file)
 
 
 def all_mutants(report: dict[str, Any], ctx: Context) -> list[Placed]:
